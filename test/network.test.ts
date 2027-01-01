@@ -174,3 +174,24 @@ it("names a page's HTTP status and an unsupported type", async (t) => {
 	await assert.rejects(readPage({ url }), /HTTP error 404/);
 	await assert.rejects(readPage({ url }), /Unsupported page type/);
 });
+it("does not call results it had to drop an empty answer", async (t) => {
+	const long = `https://site.test/${"a".repeat(2100)}`;
+	offline(t, [exa(`Title: A\nURL: ${long}\n\n---\n\nTitle: B\nURL: https://a:b@site.test/\nText: Info`)]);
+	await assert.rejects(search({ query: "sample" }), /format is not recognized|could be used/);
+});
+it("reads results with Unicode line separators and after a note of several lines", async (t) => {
+	offline(t, [
+		exa("Title: Page\nURL: https://site.test/\nText: one\u2028two"),
+		exa("Note: one\ntwo\n\nTitle: Page\nURL: https://site.test/\nText: Info"),
+	]);
+	for (let n = 0; n < 2; n++) assert.equal((await search({ query: "sample" }))[0]?.title, "Page");
+});
+it("names an overlong URL, a broken redirect and the caller's cancel", async (t) => {
+	offline(t, [">http://[", "x"]);
+	await assert.rejects(readPage({ url: `${url}?${"a".repeat(8192)}` }), /URL limit/);
+	await assert.rejects(readPage({ url }), /Invalid URL/);
+	const control = new AbortController();
+	const pending = readPage({ url }, control.signal);
+	control.abort();
+	await assert.rejects(pending, /Cancelled/);
+});

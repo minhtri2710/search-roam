@@ -36,7 +36,7 @@ export async function readPage({ url, offset = 0 }: { url: string; offset?: numb
 }
 
 const RATE_LIMIT = "Exa rate limit: the free allowance is used up for now. Don't retry right away.";
-const UNREADABLE = "Exa answered, but its format is not recognized: no result could be read.";
+const UNREADABLE = "Exa answered, but its format is not recognized or no result could be used.";
 
 async function askExa(body: string, signal?: AbortSignal) {
 	const { text } = await request(new URL("https://mcp.exa.ai/mcp"), signal, body).catch((error) => {
@@ -44,7 +44,7 @@ async function askExa(body: string, signal?: AbortSignal) {
 		throw new WebError(error.status === 429 ? RATE_LIMIT : `Exa failed: HTTP ${error.status}.`);
 	});
 	try {
-		return JSON.parse(/^data: (.+)$/m.exec(text)?.[1] ?? text);
+		return JSON.parse(/^data: ([^\r\n]+)/m.exec(text)?.[1] ?? text);
 	} catch {
 		throw new WebError(UNREADABLE);
 	}
@@ -65,16 +65,15 @@ export async function search({ query, limit = 5 }: { query: string; limit?: numb
 	if (answer?.error || result?.isError) throw new WebError("Exa reported an error for this search.");
 	if (!Array.isArray(result?.content)) throw new WebError(UNREADABLE);
 	const results = [];
-	let understood = false;
+	let none = false;
 	for (const item of result.content) {
 		if (typeof item?.text !== "string") continue;
 		// Exa may put notes before the first result.
-		const text = item.text.replace(/^(?:Note: .*\n+)+/, "");
-		if (text.startsWith("No search results found")) understood = true;
+		const text = item.text.replace(/^Note: [\s\S]*?\n(?=Title: |No search results found)/, "");
+		if (text.startsWith("No search results found")) none = true;
 		for (const block of text.split("\n---\n")) {
 			const match = /^Title: (.+)\nURL: (https?:\/\/\S+)/.exec(block.trim());
 			if (!match || !URL.canParse(match[2])) continue;
-			understood = true;
 			const url = new URL(match[2]);
 			if (url.username || url.password || url.href.length > 2048) continue;
 			const snippet = block.split("\nHighlights:\n")[1] ?? block.slice(block.indexOf(match[2]) + match[2].length);
@@ -82,6 +81,6 @@ export async function search({ query, limit = 5 }: { query: string; limit?: numb
 			if (results.length === limit) return results;
 		}
 	}
-	if (!understood) throw new WebError(UNREADABLE);
+	if (!results.length && !none) throw new WebError(UNREADABLE);
 	return results;
 }

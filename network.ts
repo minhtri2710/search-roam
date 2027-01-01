@@ -24,13 +24,13 @@ function allowed(address: string) {
 }
 
 async function connect(url: URL, signal: AbortSignal, body?: string) {
+	if (url.href.length > 8192) throw new WebError("URL limit: more than 8192 characters.");
 	const host = url.hostname.replace(/^\[|\]$/g, "");
 	if (
 		!["http:", "https:"].includes(url.protocol) ||
 		url.username ||
 		url.password ||
-		/(^|\.)(localhost|metadata\.google\.internal)\.?$/i.test(host) ||
-		url.href.length > 8192
+		/(^|\.)(localhost|metadata\.google\.internal)\.?$/i.test(host)
 	)
 		throw new WebError("Blocked address: only public HTTP(S) URLs without credentials.");
 	const addresses = isIP(host) ? [host] : (await dns.lookup(host, { all: true })).map((a) => a.address);
@@ -68,6 +68,7 @@ async function download(url: URL, signal: AbortSignal, body?: string) {
 			const code = res.statusCode ?? 0;
 			if (!body && [301, 302, 303, 307, 308].includes(code) && res.headers.location) {
 				if (redirects >= 3) throw new WebError("Redirect limit: more than 3 redirects.");
+				if (!URL.canParse(res.headers.location, url.href)) throw new WebError("Invalid URL in a redirect.");
 				url = new URL(res.headers.location, url);
 				continue;
 			}
