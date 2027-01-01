@@ -1,0 +1,8 @@
+{
+	"name": "beowulf.search",
+	"version": "0.1.0",
+	"title": "Web search",
+	"description": "Search public web pages with Exa and read their text.",
+	"icon": "search",
+	"requires": ["pi.harness"]
+}
