@@ -4,6 +4,16 @@ import https from "node:https";
 import { isIP } from "node:net";
 import ipaddr from "ipaddr.js";
 
+/** A failure told in the plugin's own words: the only kind whose message reaches the agent. */
+export class WebError extends Error {
+	override name = "WebError";
+	readonly status?: number;
+	constructor(message: string, status?: number) {
+		super(message);
+		this.status = status;
+	}
+}
+
 function allowed(address: string) {
 	const ip = ipaddr.parse(address);
 	return (
@@ -22,10 +32,10 @@ async function connect(url: URL, signal: AbortSignal, body?: string) {
 		/(^|\.)(localhost|metadata\.google\.internal)\.?$/i.test(host) ||
 		url.href.length > 8192
 	)
-		throw Error("Blocked URL");
+		throw new WebError("Blocked address: only public HTTP(S) URLs without credentials.");
 	const addresses = isIP(host) ? [host] : (await dns.lookup(host, { all: true })).map((a) => a.address);
 	signal.throwIfAborted();
-	if (!addresses.length || !addresses.every(allowed)) throw Error("Blocked address");
+	if (!addresses.length || !addresses.every(allowed)) throw new WebError("Blocked address: the host is not public.");
 	// Connect to the validated literal; preserve the original HTTP host and TLS identity.
 	const client = url.protocol === "https:" ? https : http;
 	return new Promise<IncomingMessage>((resolve, reject) => {
@@ -57,18 +67,18 @@ async function download(url: URL, signal: AbortSignal, body?: string) {
 		try {
 			const code = res.statusCode ?? 0;
 			if (!body && [301, 302, 303, 307, 308].includes(code) && res.headers.location) {
-				if (redirects >= 3) throw Error("Redirect limit");
+				if (redirects >= 3) throw new WebError("Redirect limit: more than 3 redirects.");
 				url = new URL(res.headers.location, url);
 				continue;
 			}
-			if (code !== 200) throw Error("HTTP failure");
+			if (code !== 200) throw new WebError(`HTTP error ${code}.`, code);
 			if (res.headers["content-encoding"] && res.headers["content-encoding"] !== "identity")
-				throw Error("Unsupported encoding");
+				throw new WebError("Unsupported page type: the answer is compressed.");
 			const chunks: Buffer[] = [];
 			let size = 0;
 			for await (const chunk of res) {
 				size += chunk.length;
-				if (size > 2_000_000) throw Error("Download limit");
+				if (size > 2_000_000) throw new WebError("Download limit: more than 2 MB.");
 				chunks.push(chunk);
 			}
 			return {
@@ -89,7 +99,13 @@ export async function request(url: URL, cancel?: AbortSignal, body?: string) {
 	return Promise.race([
 		download(url, signal, body),
 		new Promise<never>((_, reject) =>
-			signal.addEventListener("abort", () => reject(Error("Cancelled")), { once: true }),
+			signal.addEventListener(
+				"abort",
+				() => reject(new WebError(deadline.aborted ? "Time limit: no full answer within 15 s." : "Cancelled.")),
+				{
+					once: true,
+				},
+			),
 		),
 	]);
 }
