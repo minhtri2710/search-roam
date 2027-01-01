@@ -25,7 +25,13 @@ Off until a person turns them on, each billed to a key a person entered:
 | Read pages with Firecrawl | `beowulf__search__paid__scrape`: one page in a real browser |
 | Crawl sites with Firecrawl | `beowulf__search__paid__crawl`: at most 20 pages, 3 links deep and 120 s; a cancelled or overlong crawl is stopped at Firecrawl too |
 
-`beowulf__search__paid__stored` reads on in what Firecrawl read, free, for an hour. Every search names the service that answered and whether a key paid for it.
+`beowulf__search__paid__stored` reads on in what Firecrawl read, free: pages are kept in memory for an hour, or until a restart. Every search names the service that answered and whether a key paid for it.
+
+- `search` and `code` take one query a call, `repo` one repository.
+- Search results have excerpts only; `read` gets a whole page. It gives a long one in parts: pass `nextOffset` as `offset` to go on. Each part loads the page again.
+- `read` has no fallback to another service when a site fails. Private GitHub repositories can't be read: no sign-in or token on your machine is used.
+- `docs` takes a library's name or its Context7 id, and names other matches in case the first is the wrong one.
+- `scrape` gives the main content of a page, without menus and footers, and waits at most 60 s. A crawl that runs out of time gives the pages read until then.
 
 ## Settings
 
@@ -51,28 +57,11 @@ Only Exa MCP, Context7, DeepWiki and GitHub were tried for real. The services wi
 
 ## Safety
 
-- Only public HTTP(S) addresses: every address of a host is checked, at each redirect too, and then connected to directly. URLs for Firecrawl pass the same check here first. Firecrawl then resolves the name itself.
+- Only public HTTP(S) addresses: every address of a host is checked, at each redirect too, and then connected to directly. No setting opens this check for private addresses. URLs for Firecrawl pass the same check here first. Firecrawl then resolves the name itself.
 - A request has 15 s and 2 MB, 3 redirects, no cookies and no compression; the services' own have their limits in the code.
 - A PDF is read in a process of its own, without running its scripts and without rights to the network or other files: 200 pages, 500,000 characters, 15 s, about 400 MB of memory. Several are read one after the other. A damaged or locked one, or one of images only, is named as such.
 - Everything from outside is handed on as untrusted data, not instructions. Never include secrets or customer data in a search or URL.
 - Firecrawl is asked not to cache pages. LinkedIn, Instagram, TikTok and X are refused there, since it bills them up to 40 credits a page.
-
-## Compared with pi-search
-
-With [pi-search](https://github.com/heyhuynhgiabuu/pi-search/tree/8dec5f3be8a1a0d488df70dc344607bd179a1ebe) at `8dec5f3`:
-
-| pi-search | Here | Different on purpose |
-| --- | --- | --- |
-| `websearch` | `search` | One query a call: agents call it side by side in code mode. Of the `searchType`s only `auto` and `deep`. Days (`after`, `before`) in place of `recencyFilter`. No `includeContent`: `read` gets a result's page. Parallel is a fallback, not a first choice |
-| `codesearch` | `code` | One query a call; always Exa without a key |
-| `context7` | `docs` | Takes a library id too, and names other matches |
-| `deepwiki` | `repo` | One repository a call |
-| `web_fetch` | `read` | No Jina fallback: it would hand the URL to one more service without anyone having chosen it. No `llms.txt` in place of the page asked for. No private GitHub content: a token of `gh` or the environment is not for agents to spend. No URL rewrites and no `ssrf.allowRanges`, which would open the address check |
-| `get_fetch_content` | `offset` of `read`; `stored` | `read` is free, so it reads again instead of keeping pages on disk. Only Firecrawl's pages are kept, in memory, for an hour |
-| `firecrawl_scrape` | `scrape` | No `timeout` or `onlyMainContent`: always the main content, within 60 s |
-| `firecrawl_crawl` | `crawl` | A ceiling on depth too; what was read before the time ran out is kept |
-| `~/.pi/pi-search.json`, environment variables | switches and keys in Settings | Keys belong in Pi's Secrets |
-| `citations` in a tool's details | `url` of each result | Pi Roam's pages don't read those details |
 
 ## Development
 
