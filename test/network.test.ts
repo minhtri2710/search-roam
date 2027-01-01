@@ -1,38 +1,9 @@
 import assert from "node:assert/strict";
-import dns from "node:dns/promises";
-import http from "node:http";
-import https from "node:https";
-import { Readable } from "node:stream";
-import { it, type TestContext } from "node:test";
-import { readPage, search } from "../web-data.ts";
+import type https from "node:https";
+import { it } from "node:test";
+import { searchExa } from "../services.ts";
+import { exa, exaLimit, mcp, offline, readPage, row } from "./offline.ts";
 
-type Reply = string | { status?: number; type?: string; data: string };
-function offline(t: TestContext, responses: Reply[] = []) {
-	const addresses = ["8.8.8.8"];
-	const dnsMock = t.mock.method(dns, "lookup", async () => addresses.map((address) => ({ address })));
-	const calls: http.RequestOptions[] = [];
-	function send(options: http.RequestOptions, receive: (res: Readable) => void) {
-		calls.push(options);
-		return {
-			on() {},
-			end() {
-				const reply = responses.shift();
-				assert.notEqual(reply, undefined);
-				const { status = 200, type = "text/html", data } = typeof reply === "object" ? reply : { data: reply };
-				const location = data?.startsWith(">") ? data.slice(1) : undefined;
-				receive(
-					Object.assign(Readable.from([Buffer.from(data ?? "")]), {
-						statusCode: location ? 302 : status,
-						headers: { location, "set-cookie": "x=1", "content-type": type },
-					}),
-				);
-			},
-		};
-	}
-	t.mock.method(http, "request", send);
-	t.mock.method(https, "request", send);
-	return { addresses, calls, dnsMock };
-}
 const url = "https://site.test/page";
 it("blocks non-web schemes, credentials, localhost, private, metadata and mapped IP literals before DNS or HTTP", async (t) => {
 	const { calls, dnsMock } = offline(t);
@@ -117,54 +88,46 @@ it("extracts HTML text and follows offsets", async (t) => {
 	assert.equal(first.nextOffset, 12000);
 	assert.deepEqual(await readPage({ url, offset: first.nextOffset }), { text: "A & B", nextOffset: null });
 });
+const search = (limit = 5) => searchExa({ query: "sample", limit });
 it("limits Exa results and never follows a POST redirect", async (t) => {
-	const item = "Title: Page\nURL: https://site.test/\nHighlights:\nInfo";
-	const { calls } = offline(t, [
-		`data: ${JSON.stringify({ result: { content: [{ text: [item, item].join("\n---\n") }] } })}`,
-		">https://other.test",
-	]);
-	assert.deepEqual(await search({ query: "sample", limit: 1 }), [
-		{ title: "Page", url: "https://site.test/", snippet: "Info" },
-	]);
-	await assert.rejects(search({ query: "sample" }));
+	const { calls } = offline(t, [exa([row("Page"), row("Other")]), ">https://other.test"]);
+	assert.deepEqual(await search(1), [{ title: "Page", url: "https://site.test/", snippet: "Info" }]);
+	await assert.rejects(search(), /Exa failed: HTTP 302/);
 	assert.equal(calls.length, 2);
-	assert.equal(calls[0].path, "/mcp");
+	assert.equal(calls[0].url, "https://mcp.exa.ai/mcp?tools=web_search_advanced_exa");
 	assert.doesNotMatch(JSON.stringify(calls[0].headers), /authorization|cookie|key/i);
 });
-// The shapes below are Exa's own: seen live on 2027-01-01 or in exa-mcp-server 3.7.0.
-function exa(text: string, more = {}) {
-	return `event: message\ndata: ${JSON.stringify({ result: { content: [{ type: "text", text }], ...more } })}\n\n`;
-}
 it("tells Exa's empty answer from one it can't read", async (t) => {
 	offline(t, [
-		exa("No search results found. Please try a different query."),
-		exa("Note: a\n\nNo search results found. Please try a different query."),
-		exa("1. Demo <https://site.test/>"),
-		exa("", { content: [] }),
+		exa(),
+		exa([]),
+		mcp("No search results found."),
+		mcp('{"requestId":"r1","error":"x"}'),
+		mcp("", { content: [] }),
 		"data: {broken",
 		"null",
 	]);
-	assert.deepEqual(await search({ query: "sample" }), []);
-	assert.deepEqual(await search({ query: "sample" }), []);
-	for (let n = 0; n < 4; n++) await assert.rejects(search({ query: "sample" }), /format is not recognized/);
+	assert.deepEqual(await search(), []);
+	assert.deepEqual(await search(), []);
+	for (let n = 0; n < 5; n++) await assert.rejects(search(), /format is not recognized/);
 });
-it("keeps the first result when Exa puts a note before it", async (t) => {
-	offline(t, [
-		exa("Note: No results matched the site restriction.\n\nTitle: Page\nURL: https://site.test/\nText: Info"),
-	]);
-	assert.equal((await search({ query: "sample", limit: 1 }))[0]?.title, "Page");
+it("keeps the results beside a note, also one that says none were found", async (t) => {
+	const results = { text: JSON.stringify({ requestId: "r1", results: [row("Page")] }) };
+	const note = { text: "Note: for the strict filter:\nNo search results found\nso it was widened." };
+	offline(t, [mcp("", { content: [note, results] }), mcp("", { content: [results, note] })]);
+	for (let n = 0; n < 2; n++) assert.equal((await search())[0]?.title, "Page");
 });
 it("names Exa's rate limit apart from its other failures", async (t) => {
 	offline(t, [
-		exa("You've hit the limit", { isError: true, _meta: { "ai.exa/rateLimited": true } }),
+		exaLimit,
 		{ status: 429, data: "slow down" },
-		exa("web_search_exa error (500): secret-detail", { isError: true }),
+		mcp("error (500): secret-detail", { isError: true }),
 		JSON.stringify({ error: { code: -32602, message: "secret-detail" } }),
 		{ status: 503, data: "secret-detail" },
 	]);
-	for (let n = 0; n < 2; n++) await assert.rejects(search({ query: "sample" }), /Exa rate limit/);
-	for (let n = 0; n < 2; n++) await assert.rejects(search({ query: "sample" }), /^WebError: Exa reported an error/);
-	await assert.rejects(search({ query: "sample" }), /Exa failed: HTTP 503/);
+	for (let n = 0; n < 2; n++) await assert.rejects(search(), /Exa rate limit/);
+	for (let n = 0; n < 2; n++) await assert.rejects(search(), /^ServiceError: Exa reported an error\.$/);
+	await assert.rejects(search(), /Exa failed: HTTP 503/);
 });
 it("names a page's HTTP status and an unsupported type", async (t) => {
 	offline(t, [
@@ -175,21 +138,39 @@ it("names a page's HTTP status and an unsupported type", async (t) => {
 	await assert.rejects(readPage({ url }), /Unsupported page type/);
 });
 it("does not call results it had to drop an empty answer", async (t) => {
-	const long = `https://site.test/${"a".repeat(2100)}`;
-	offline(t, [exa(`Title: A\nURL: ${long}\n\n---\n\nTitle: B\nURL: https://a:b@site.test/\nText: Info`)]);
-	await assert.rejects(search({ query: "sample" }), /format is not recognized|could be used/);
-});
-it("reads results with Unicode line separators and after a note of several lines", async (t) => {
 	offline(t, [
-		exa("Title: Page\nURL: https://site.test/\nText: one\u2028two"),
-		exa("Note: one\ntwo\n\nTitle: Page\nURL: https://site.test/\nText: Info"),
+		exa([
+			row("A", `https://site.test/${"a".repeat(2100)}`),
+			row("B", "https://a:b@site.test/"),
+			row("C", "file:///c"),
+		]),
 	]);
-	for (let n = 0; n < 2; n++) assert.equal((await search({ query: "sample" }))[0]?.title, "Page");
+	await assert.rejects(search(), /no result could be used/);
+});
+it("keeps a result whose title or text has Unicode line separators", async (t) => {
+	offline(t, [exa([row("One\u2028two", undefined, ["a\u2029b"])])]);
+	assert.deepEqual(await search(), [{ title: "One\u2028two", url: "https://site.test/", snippet: "a\u2029b" }]);
+});
+it("names a bad certificate, a broken connection and a compressed page for what they are", async (t) => {
+	const failed = (code: string) => ({ error: Object.assign(new Error("outside 10.9.8.7"), { code }) });
+	offline(t, [
+		...["CERT_HAS_EXPIRED", "DEPTH_ZERO_SELF_SIGNED_CERT", "ERR_TLS_CERT_ALTNAME_INVALID", "EPROTO"].map(failed),
+		{ data: "half", breaks: true },
+		{ data: "x", headers: { "content-encoding": "gzip" } },
+		failed("ECONNREFUSED"),
+	]);
+	for (let n = 0; n < 4; n++) await assert.rejects(readPage({ url }), /^WebError: Secure connection failed/);
+	await assert.rejects(readPage({ url }), /^WebError: Connection lost/);
+	await assert.rejects(readPage({ url }), /^WebError: Unsupported page type: the answer is compressed/);
+	// Left to the tool, which tells it in words of its own.
+	await assert.rejects(readPage({ url }), { code: "ECONNREFUSED" });
 });
 it("names an overlong URL, a broken redirect and the caller's cancel", async (t) => {
-	offline(t, [">http://[", "x"]);
-	await assert.rejects(readPage({ url: `${url}?${"a".repeat(8192)}` }), /URL limit/);
-	await assert.rejects(readPage({ url }), /Invalid URL/);
+	const { calls } = offline(t, [">http://[", "x"]);
+	await assert.rejects(readPage({ url: `${url}?${"a".repeat(8192)}` }), /^WebError: URL limit/);
+	assert.equal(calls.length, 0);
+	await assert.rejects(readPage({ url: "nonsense" }), /^WebError: Invalid address/);
+	await assert.rejects(readPage({ url }), /^WebError: Invalid URL in a redirect/);
 	const control = new AbortController();
 	const pending = readPage({ url }, control.signal);
 	control.abort();

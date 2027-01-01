@@ -1,7 +1,7 @@
 {
 	"name": "search-roam",
-	"version": "0.1.0",
-	"description": "Search public web pages with Exa and read their text.",
+	"version": "0.2.0",
+	"description": "Search the web and code, read pages, PDFs and library docs, and crawl sites with your own keys.",
 	"keywords": [
 		"pi-roam-plugin"
 	],
@@ -21,6 +21,7 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.3.5",
+		"@testing-library/dom": "10.4.2",
 		"@types/node": "22.19.19",
 		"typescript": "7.1.1-rc"
 	},
@@ -30,10 +31,11 @@
 	"scripts": {
 		"format": "biome check --write .",
 		"check": "tsc -p . && biome check --error-on-warnings . && pi-roam plugin check .",
-		"test": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 \"test/*.test.ts\""
+		"test": "node --disable-warning=ExperimentalWarning --import ./test/register.mjs --test --test-timeout=120000 \"test/*.test.ts\" && node --disable-warning=ExperimentalWarning --import ./test/register.mjs --test --test-timeout=120000 --test-force-exit \"test/*.test.tsx\""
 	},
 	"dependencies": {
 		"htmlparser2": "^12.0.0",
-		"ipaddr.js": "^2.5.0"
+		"ipaddr.js": "^2.5.0",
+		"unpdf": "3.1.1"
 	}
 }
