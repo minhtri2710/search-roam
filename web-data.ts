@@ -4,14 +4,17 @@ import { request } from "./network.ts";
 function visible(html: string) {
 	const parts: string[] = [];
 	let hidden = 0;
+	let depth = 0;
 	const skip = new Set(["style", "script", "template", "noscript", "head", "svg"]);
 	const blocks = new Set(["p", "div", "br", "li", "tr", "td", "h1", "h2", "h3", "h4", "section", "article"]);
 	new Parser({
-		onopentag(name) {
+		onopentagname(name) {
+			if (++depth > 256) throw Error("HTML nesting limit");
 			if (skip.has(name)) hidden++;
 			if (blocks.has(name)) parts.push(" ");
 		},
 		onclosetag(name) {
+			depth--;
 			if (skip.has(name)) hidden--;
 			if (blocks.has(name)) parts.push(" ");
 		},

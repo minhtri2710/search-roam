@@ -103,6 +103,10 @@ it("deadline covers pending DNS without opening a connection", async (t) => {
 	await assert.rejects(pending, /Cancelled/);
 	assert.equal(calls.length, 0);
 });
+it("rejects deeply nested markup during parsing", async (t) => {
+	offline(t, ["<span>".repeat(257)]);
+	await assert.rejects(readPage({ url }), /HTML nesting limit/);
+});
 it("extracts HTML text and follows offsets", async (t) => {
 	const html = `<script>secret</script><p>${"x".repeat(11999)}</p><div>A &amp; B</div>`;
 	offline(t, [html, html]);
