@@ -12,13 +12,13 @@ Free and on from the start, without a key or an account:
 | --- | --- | --- |
 | `beowulf__search__tools__search` | pages on the web; filters by site and day | Exa |
 | `beowulf__search__tools__read` | one page, PDF, or GitHub repository, folder, file or commit | the site itself; `api.github.com` for GitHub |
-| `beowulf__search__lookup__code` | code examples across repositories and docs | Exa |
-| `beowulf__search__lookup__docs` | current documentation of one library | Context7 |
-| `beowulf__search__lookup__repo` | how a public GitHub repository works | DeepWiki |
+| `beowulf__search__tools__code` | code examples across repositories and docs | Exa |
+| `beowulf__search__tools__docs` | current documentation of one library | Context7 |
+| `beowulf__search__tools__repo` | how a public GitHub repository works | DeepWiki |
 
 Off until a person turns them on, each billed to a key a person entered:
 
-| Switch in Paid web search | What it does |
+| Switch under Paid services | What it does |
 | --- | --- |
 | Search with your Exa key | every `search` uses the key; only then may a call ask for `deep` |
 | Fall back to Parallel, Fall back to Brave | `search` goes on to them, in this order, when the service before is out of allowance or failed. Finding nothing is an answer and never leads to another service |
@@ -35,8 +35,22 @@ Off until a person turns them on, each billed to a key a person entered:
 
 ## Settings
 
-- **Web search**, **Code and docs lookup** and **Paid web search** have one switch per tool or service. They are at Global; add one in a project to decide differently there. The nearest one decides.
-- **Web search keys** is at Global alone and for Pi's owners alone. A key is kept encrypted by Pi's Secrets, is never shown again, and never reaches a session, a prompt, a log or an error. It is not read from files, the environment or a tool's arguments. A key alone changes nothing: its switch has to be on too, and only people can turn that on. Mind one case: switches that are off in a project cover those on at Global, and an agent you made Admin of that project can remove them, as it can any setting there.
+All of it is in one entry, **Web search**, at Global. Add one in a project to decide differently there; the nearest one decides. A new one starts with the free tools as you choose and every paid service off.
+
+- **Find and read the web** and **Code and docs** have one switch per tool. Agents that are Admin of a place may turn these on and off there too, unless you turn off that they manage them.
+- **Paid services** has one switch per service, which only people can turn on. Mind one case: switches that are off in a project cover those on at Global. People who are Editor there, and an agent you made Admin of it, can remove them and so put those of Global in effect.
+- **Keys** are shown at Global alone and to Pi's owners alone. A key is kept encrypted by Pi's Secrets, is never shown again, and never reaches a session, a prompt, a log or an error. It is not read from files, the environment or a tool's arguments. A key alone changes nothing: its switch has to be on too.
+
+### Updating from four entries
+
+Version 0.2.0 had four entries. After an update from it:
+
+- `search` and `read` stay as they were set, at every place.
+- `code`, `docs`, `repo` and every paid service are off everywhere: turn on again what you use. What a project had set for them is not taken over, so set it there again before you turn them on at Global.
+- Saved keys stay and need no entering again.
+- `lookup__code`, `lookup__docs` and `lookup__repo` are now `tools__code`, `tools__docs` and `tools__repo`. The other names are the same.
+
+Going back to 0.2.0 brings the four entries back as they were. What you changed since stays only for `search`, `read` and the keys.
 
 ## Services
 

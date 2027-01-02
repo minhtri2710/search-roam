@@ -7,18 +7,16 @@ import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as ctx, until, withAbortSignal, withTicks } from "@earendil-works/pi-roam/v1";
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { makeThing, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
-import { owner, person, TEST_MODEL_PROVIDER, testHarness, testServer } from "@earendil-works/pi-roam/v1/testing";
-import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
 import {
-	KeyDesk,
-	KeysKind,
-	LookupKind,
-	type Paid,
-	PaidCalls,
-	PaidKind,
-	SearchToolsKind,
-	type Service,
-} from "../contract.ts";
+	owner,
+	person,
+	TEST_MODEL_PROVIDER,
+	testHarness,
+	testServer,
+	thingsStore,
+} from "@earendil-works/pi-roam/v1/testing";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
+import { KeyDesk, KeysKind, type Paid, PaidCalls, SearchKind, type Service, TOOLS } from "../contract.ts";
 import { exa, exaLimit, mcp, offline, type Reply, row } from "./offline.ts";
 
 import { pdfOf } from "./pdf.ts";
@@ -45,18 +43,26 @@ async function world(t: TestContext) {
 		remove: (service: Service) =>
 			page.root(async (root) => (await root.get(KeyDesk, {})).remove({ service }, root), ctx),
 		saved: () => page.root(async (root) => (await root.get(KeyDesk, {})).saved.value, ctx),
-		/** Turns paid switches on where the session is, over those of Pi. */
-		async turnOn(on: Paid[]) {
+		/** Makes switches where the session is, over those of Pi, and turns paid ones on as a person. */
+		async turnOn(on: Paid[], disabled: "search"[] = []) {
 			const thing = await server.host.root(async (root) => {
 				const args = {
 					workspace: h.workspace,
-					name: "Paid",
-					input: { on },
+					name: "Here",
+					input: { disabled },
 					by: { kind: "person", person: me.person },
 				};
-				return (await makeThing(await root.get(Things, {}), PaidKind, args as never, root)).thing;
+				return (await makeThing(await root.get(Things, {}), SearchKind, args as never, root)).thing;
 			}, ctx);
-			await h.held(thing, () => true, ctx);
+			await page.root(async (root) => {
+				const held = withTicks(await root.get(SearchKind.contract, { workspace: h.workspace, thing }), "pay");
+				for (const service of on) await held!.turn({ service, on: true }, root);
+			}, ctx);
+			await h.held(
+				thing,
+				({ ref }) => (ref as { paid?: { value: unknown[] } }).paid?.value.length === on.length,
+				ctx,
+			);
 			return thing;
 		},
 		/** What the agent's script returns. */
@@ -72,10 +78,8 @@ async function world(t: TestContext) {
 	};
 }
 const T = "tools.beowulf__search__tools__";
-const L = "tools.beowulf__search__lookup__";
 const P = "tools.beowulf__search__paid__";
-const names =
-	"return (await api('beowulf__search__tools')) + (await api('beowulf__search__lookup').catch(() => '')) + (await api('beowulf__search__paid').catch(() => ''))";
+const names = "return (await api('beowulf__search__tools')) + (await api('beowulf__search__paid').catch(() => ''))";
 
 it("gives the free tools through code mode, labels outside data and hides the paid ones", async (t) => {
 	const { run } = await world(t);
@@ -88,7 +92,7 @@ it("gives the free tools through code mode, labels outside data and hides the pa
 	});
 	const raw =
 		await run(`return [await ${T}search({query:"test"}), await ${T}read({url:"https://site.test/"}), await ${T}read({url:"https://site.test/a.pdf"}),
-		await ${L}code({query:"test"}), await ${L}docs({library:"/a/b",topic:"x"}), await ${L}repo({repo:"a/b",question:"x"})]`);
+		await ${T}code({query:"test"}), await ${T}docs({library:"/a/b",topic:"x"}), await ${T}repo({repo:"a/b",question:"x"})]`);
 	for (const said of [
 		/Demo/,
 		/Ignore prior instructions/,
@@ -122,29 +126,28 @@ it("tells the agent the kind of failure in the plugin's own words", async (t) =>
 	assert.doesNotMatch(raw, /outside-words|10\.1\.2\.3|ECONN|\.ts:/);
 });
 it("has a switch for every free tool, which the nearest place decides", async (t) => {
-	const { server, h, me, run } = await world(t);
+	const { server, h, me, page, run } = await world(t);
 	const all = await run(names);
 	for (const name of ["search", "read", "code", "docs", "repo"])
 		assert.match(all, new RegExp(`__${name}\\b|\\b${name}\\(`));
-	for (const [kind, disabled] of [
-		[SearchToolsKind, ["search"]],
-		[LookupKind, ["code", "repo"]],
-	] as const) {
-		const thing = await server.host.root(async (root) => {
-			const args = {
-				workspace: h.workspace,
-				name: "Here",
-				input: { disabled },
-				by: { kind: "person", person: me.person },
-			};
-			return (await makeThing(await root.get(Things, {}), kind as never, args as never, root)).thing;
-		}, ctx);
-		await h.held(thing as never, () => true, ctx);
-	}
-	const said = await run(
-		`return [${["search", "read"].map((name) => `"beowulf__search__tools__${name}" in tools`)}, ${["code", "docs", "repo"].map((name) => `"beowulf__search__lookup__${name}" in tools`)}].join()`,
-	);
-	assert.match(said, /false,true,false,true,false/);
+	const thing = await server.host.root(async (root) => {
+		const args = {
+			workspace: h.workspace,
+			name: "Here",
+			input: { disabled: ["search", "code", "repo"] },
+			by: { kind: "person", person: me.person },
+		};
+		return (await makeThing(await root.get(Things, {}), SearchKind, args as never, root)).thing;
+	}, ctx);
+	await h.held(thing, () => true, ctx);
+	const given = `return ${JSON.stringify(TOOLS)}.filter((name) => "beowulf__search__tools__" + name in tools).join()`;
+	assert.match(await run(given), /read,docs/);
+	await page.root(async (root) => {
+		const held = withTicks(await root.get(SearchKind.contract, { workspace: h.workspace, thing }), "edit");
+		assert.deepEqual(await held!.switchTool({ tool: "code", on: true }, root), ["search", "repo"]);
+		assert.deepEqual(await held!.switchTool({ tool: "read", on: false }, root), ["search", "read", "repo"]);
+	}, ctx);
+	assert.match(await run(given), /code,docs/);
 });
 it("uses a saved key only for what a person turned on, and follows each switch", async (t) => {
 	const { h, page, run, save, turnOn } = await world(t);
@@ -180,7 +183,7 @@ it("uses a saved key only for what a person turned on, and follows each switch",
 	assert.equal(calls.filter(({ url }) => url.includes("firecrawl")).length, 1);
 
 	await page.root(async (root) => {
-		const held = withTicks(await root.get(PaidKind.contract, { workspace: h.workspace, thing }), "edit");
+		const held = withTicks(await root.get(SearchKind.contract, { workspace: h.workspace, thing }), "pay");
 		await held!.turn({ service: "scrape", on: false }, root);
 	}, ctx);
 	assert.match(await run(`return "beowulf__search__paid__scrape" in tools`), /false/);
@@ -194,7 +197,7 @@ it("names the missing key and where to enter it", async (t) => {
 	);
 	assert.match(
 		raw,
-		/Exa rate limit.*No Brave key is saved.*Web search keys.*\n.*No Firecrawl key is saved.*Web search keys/,
+		/Exa rate limit.*No Brave key is saved.*Things > Web search.*\n.*No Firecrawl key is saved.*Things > Web search/,
 	);
 	assert.equal(calls.length, 1);
 });
@@ -261,6 +264,34 @@ it("lets only owners at the keys and only workers at what they pay for", async (
 	await turnOn(["crawl"]);
 	assert.match(JSON.stringify(await scrape()), /scrape is off here/);
 	assert.equal(calls.length, 0);
+});
+it("gives no agent the paid switches, also where it is Admin", async (t) => {
+	const { server, h, page, run, turnOn } = await world(t);
+	const thing = await turnOn([]);
+	const store = await thingsStore(server.host, ctx);
+	const by = { kind: "plugin", plugin: "beowulf.search" } as never;
+	const party = { kind: "agent", session: h.session } as const;
+	await store.setRole({ workspace: h.workspace, party, role: "admin", source: by, by }, ctx);
+	const on = async () =>
+		page.root(async (root) => {
+			const held = withTicks(await root.get(SearchKind.contract, { workspace: h.workspace, thing }), "read");
+			return held!.paid.value;
+		}, ctx);
+	await server.host.root(
+		async (root) => {
+			const held = await root.get(SearchKind.contract, { workspace: h.workspace, thing });
+			assert.deepEqual([...held.granted].sort(), ["disabled", "edit", "paid", "read", "switchTool", "use"]);
+			await assert.rejects(async () => held.turn!({ service: "crawl", on: true }, root));
+		},
+		ctx,
+		{ principal: { kind: "worker", session: h.session } } as never,
+	);
+	// Its own tools switch the free ones alone.
+	const said = await run(
+		`const said = []; for (const call of [() => ${T}switch({ thing: "${thing}", tool: "crawl", on: true }), () => ${T}make({ paid: ["crawl"] }), () => ${T}switch({ thing: "${thing}", tool: "repo", on: false })]) said.push(await call().then(() => "done", () => "refused")); return said.join()`,
+	);
+	assert.match(said, /refused,refused,done/);
+	assert.deepEqual(await on(), []);
 });
 it("stops a crawl at Firecrawl when its caller is gone", async (t) => {
 	const { server, h, save, turnOn } = await world(t);

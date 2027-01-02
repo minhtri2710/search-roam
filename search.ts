@@ -31,7 +31,7 @@ export async function searchWeb(
 	if (query.deep) {
 		if (!isOn("exa"))
 			throw new WebError(
-				"deep needs an Exa key that is turned on: a person does so in Paid web search. Search without deep.",
+				"deep needs an Exa key that is turned on: a person does so in the Web search settings. Search without deep.",
 			);
 		const answer = await paid("exa");
 		if (answer === undefined) throw new WebError(notes.join(" "));
@@ -55,6 +55,6 @@ export async function searchWeb(
 	}
 	const off = (["parallel", "brave"] as const).filter((service) => !isOn(service)).map((service) => NAMES[service]);
 	if (off.length)
-		notes.push(`${off.join(" and ")} could answer instead once a person turns this on in Paid web search.`);
+		notes.push(`${off.join(" and ")} could answer instead once a person turns this on in the Web search settings.`);
 	throw new WebError(notes.join(" "));
 }

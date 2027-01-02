@@ -1,13 +1,10 @@
-// The page of the paid switches and of the keys.
+// What the page has beside the switches of the free tools: the paid services and the keys.
 import { Button, ControlAndLabel, Input, Stack } from "@earendil-works/elanor-react";
-import type { ThingId } from "@earendil-works/pi-roam/v1";
 import {
 	ActionRow,
-	CheckRow,
 	ConfirmSheet,
 	ErrorLine,
 	type Held,
-	type MakeProps,
 	RowHeading,
 	RowList,
 	RowNote,
@@ -16,16 +13,15 @@ import {
 	type ThingSettingsProps,
 	useAction,
 	useHeld,
-	useMakeState,
 	useMe,
 	useMessages,
-	useOverriddenStart,
 	useSheet,
 	useWatch,
+	useWorkspace,
 	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
-import { KeyDesk, type KeysKind, PAID, type Paid, PaidKind, SERVICES, type Service } from "./contract.ts";
+import { KeyDesk, PAID, SERVICES, type SearchKind, type Service } from "./contract.ts";
 import { messages } from "./messages.ts";
 
 const PAID_WORDS = {
@@ -36,82 +32,56 @@ const PAID_WORDS = {
 	crawl: ["paidCrawl", "paidCrawlLine"],
 } as const;
 const NAMES: Record<Service, string> = { exa: "Exa", parallel: "Parallel", brave: "Brave", firecrawl: "Firecrawl" };
-const turned = (on: readonly Paid[], service: Paid, to: boolean) =>
-	PAID.filter((one) => (one === service ? to : on.includes(one)));
 
-function PaidRows({
-	on,
-	row: Row,
-	turn,
-}: {
-	readonly on: readonly Paid[];
-	readonly row: typeof CheckRow;
-	readonly turn: ((service: Paid, to: boolean) => void) | undefined;
-}) {
-	const { t } = useMessages(messages);
+/** What the one page has below the free tools: what is paid, and the keys at Global for Pi's owners. */
+export function MoreSettings(props: ThingSettingsProps) {
+	// The page's `more` is typed for every kind: this one is drawn for SearchKind alone.
+	const { held, readOnly, workspace } = props as unknown as ThingSettingsProps<typeof SearchKind>;
 	return (
 		<>
+			<PaidSettings held={held} readOnly={readOnly} />
+			<KeysSettings readOnly={readOnly} workspace={workspace} />
+		</>
+	);
+}
+
+function PaidSettings({ held, readOnly }: Pick<ThingSettingsProps<typeof SearchKind>, "held" | "readOnly">) {
+	const { t } = useMessages(messages);
+	const on = useWatch(held.can.read?.paid);
+	const action = useAction(held);
+	const pay = readOnly || action.pending ? undefined : held.can.pay;
+	if (on === undefined) return null;
+	return (
+		<Stack gap="xxSmall">
+			<RowHeading>{t("paidTitle")}</RowHeading>
 			<RowNote>{t("paidNote")}</RowNote>
 			<RowList data={{ "data-search-paid": "" }}>
 				{PAID.map((service) => {
 					const [label, line] = PAID_WORDS[service];
 					return (
-						<Row
+						<SwitchRow
 							checked={on.includes(service)}
 							description={t(line)}
 							key={service}
 							label={t(label)}
-							onChange={turn && ((to) => turn(service, to))}
+							onChange={pay && ((to) => void action.run((ctx) => pay.turn({ service, on: to }, ctx)))}
 						/>
 					);
 				})}
 			</RowList>
-		</>
-	);
-}
-
-export function PaidSettings({ held, readOnly }: ThingSettingsProps<typeof PaidKind>) {
-	const on = useWatch(held.can.read?.on);
-	const action = useAction(held);
-	const edit = readOnly || action.pending ? undefined : held.can.edit;
-	if (on === undefined) return null;
-	return (
-		<Stack gap="xxSmall">
-			<PaidRows
-				on={on}
-				row={SwitchRow}
-				turn={edit && ((service, to) => void action.run((ctx) => edit.turn({ service, on: to }, ctx)))}
-			/>
 			<ErrorLine text={action.error} />
 		</Stack>
 	);
 }
 
-type PaidProps = MakeProps<{ on: Paid[] }>;
-const ON = ["on"] as const;
-const NONE: readonly Paid[] = [];
-export function PaidMake({ overrides, ...props }: PaidProps) {
-	return overrides === undefined ? <PaidForm {...props} start={NONE} /> : <PaidFrom {...props} thing={overrides} />;
-}
-function PaidFrom({ thing, ...props }: PaidProps & { readonly thing: ThingId }) {
-	const { start } = useOverriddenStart(PaidKind, props.workspace, thing, ON, (data) => data.on, NONE);
-	return start === undefined ? null : <PaidForm {...props} start={start} />;
-}
-function PaidForm({ blocked, onState, prefill, start }: PaidProps & { readonly start: readonly Paid[] }) {
-	const [on, setOn] = useState<readonly Paid[]>(prefill?.on ?? start);
-	useMakeState(onState, () => ({ kind: "ready", input: { on: [...on] } }), [on]);
-	return (
-		<PaidRows on={on} row={CheckRow} turn={blocked ? undefined : (service, to) => setOn(turned(on, service, to))} />
-	);
-}
-
+const INFO = ["info"] as const;
 const SAVED = ["saved"] as const;
-/** The keys, for Pi's owners alone. What is typed goes to the server and is never read back. */
-export function KeysSettings({ readOnly }: ThingSettingsProps<typeof KeysKind>) {
-	const { t } = useMessages(messages);
+/** The keys, at Global for Pi's owners alone. What is typed goes to the server and is never read back. */
+function KeysSettings({ readOnly, workspace }: Pick<ThingSettingsProps, "readOnly" | "workspace">) {
 	const me = useMe();
-	if (me === undefined) return null;
-	return me.kind === "person" && me.owner ? <OwnersKeys readOnly={readOnly} /> : <RowNote>{t("keysOwner")}</RowNote>;
+	const place = useWorkspace(workspace, INFO);
+	const global = place.kind === "ready" && place.held.data.info.parent === null;
+	return global && me?.kind === "person" && me.owner ? <OwnersKeys readOnly={readOnly} /> : null;
 }
 function OwnersKeys({ readOnly }: { readonly readOnly: boolean }) {
 	const hold = useHeld(KeyDesk, {}, SAVED);
@@ -130,14 +100,14 @@ function KeyRows({
 	const { saved } = held.data;
 	return (
 		<Stack align="stretch" gap="small">
+			<RowHeading>{t("keysTitle")}</RowHeading>
 			<RowNote>{t("keysNote")}</RowNote>
 			{SERVICES.map((service) => {
 				const has = saved.includes(service);
 				return (
 					<div key={service}>
-						<RowHeading>{NAMES[service]}</RowHeading>
 						<RowList>
-							<ValueRow label={t("keyLabel")} value={t(has ? "keySaved" : "keyNone")} />
+							<ValueRow label={NAMES[service]} value={t(has ? "keySaved" : "keyNone")} />
 							{readOnly ? null : (
 								<ActionRow
 									label={t(has ? "keyReplace" : "keyEnter")}
