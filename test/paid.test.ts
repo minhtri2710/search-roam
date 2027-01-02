@@ -1,6 +1,7 @@
 // Fake servers in the format of each service's documentation of 2027-01-01: none of these was tried with a real key.
 import assert from "node:assert/strict";
-import { it } from "node:test";
+import { syncBuiltinESMExports } from "node:module";
+import { it, type TestContext } from "node:test";
 import type { Paid } from "../contract.ts";
 import { crawl, scrape, searchPaid } from "../paid.ts";
 import { searchWeb } from "../search.ts";
@@ -135,7 +136,7 @@ it("crawls within its limits and follows the crawl to its end", async (t) => {
 });
 const stopped = (calls: { method?: string; url: string }[]) =>
 	calls.filter(({ method, url }) => method === "DELETE" && url === "https://api.firecrawl.dev/v2/crawl/c-1").length;
-it("stops a crawl at Firecrawl when it is cancelled, runs out of time or loses its answer", async (t) => {
+it("stops a crawl at Firecrawl when it is cancelled or loses its answer", async (t) => {
 	let after = () => {};
 	let status: object = json({ status: "scraping", data: [page("a")], creditsUsed: 1 });
 	const { calls } = offline(t, ({ method }) => {
@@ -151,25 +152,78 @@ it("stops a crawl at Firecrawl when it is cancelled, runs out of time or loses i
 	assert.equal(stopped(calls), 1);
 
 	after = () => {};
-	let now = 0;
-	const clock = t.mock.method(Date, "now", () => {
-		now += 50_000;
-		return now;
-	});
-	const late = await crawl(args, KEY, undefined, 1);
-	clock.mock.restore();
-	assert.match(late.note!, /limit of 120 s/);
-	assert.equal(late.pages.length, 1);
-	assert.equal(stopped(calls), 2);
-
-	status = json({ status: "scraping", data: [page("a")], creditsUsed: 1 });
 	let polls = 0;
 	after = () => {
 		if (++polls === 2) status = json({}, 500);
 	};
 	const lost = await crawl(args, KEY, undefined, 1);
 	assert.match(lost.note!, /stopped answering/);
-	assert.equal(stopped(calls), 3);
+	assert.equal(stopped(calls), 2);
+});
+
+/** Crawls on a fake clock that starts at 0; `poll` answers each question for the status, `stops` has when a DELETE came. */
+async function timed(t: TestContext, poll: (nth: number) => object, { pace = 2000, cancelAt = 0 } = {}) {
+	// @types/node does not know AbortSignal.timeout here yet.
+	t.mock.timers.enable({ apis: ["setTimeout", "Date", "AbortSignal.timeout"] as never });
+	syncBuiltinESMExports();
+	t.after(() => {
+		t.mock.reset();
+		syncBuiltinESMExports();
+	});
+	const stops: number[] = [];
+	let polls = 0;
+	offline(t, ({ method }) => {
+		if (method === "POST") return json({ success: true, id: "c-1" });
+		if (method === "GET") return { ...json({}), ...poll(++polls) };
+		stops.push(Date.now());
+		return json({ status: "cancelled" });
+	});
+	const control = new AbortController();
+	if (cancelAt) setTimeout(() => control.abort(), cancelAt);
+	let ended = false;
+	const run = crawl({ url: "https://site.test/", limit: 5, depth: 1 }, KEY, control.signal, pace);
+	const result = run.then(
+		(answer) => ({ answer, error: "" }),
+		(error) => ({ answer: undefined, error: String(error) }),
+	);
+	result.then(() => {
+		ended = true;
+	});
+	for (let second = 0; !ended && second < 300; second++) {
+		for (let turn = 0; turn < 10; turn++) await new Promise((done) => setImmediate(done));
+		t.mock.timers.tick(1000);
+	}
+	assert.ok(ended, "the crawl never ended");
+	return { ...(await result), stops };
+}
+const read = (...paths: string[]) =>
+	json({ status: "scraping", data: paths.map((path) => page(path)), creditsUsed: paths.length });
+
+it("stops a crawl at its time limit while a slow answer is still on its way, and keeps the pages read", async (t) => {
+	// Asked at 2, 4, 31, 58, 85 and 112 s: the last answer would come at 137 s.
+	const { answer, stops } = await timed(t, (nth) => (nth === 1 ? read("a") : { ...read("a", "b"), after: 25_000 }));
+	assert.deepEqual(stops, [120_000]);
+	assert.equal(answer?.pages.length, 2);
+	assert.equal(answer?.credits, 2);
+	assert.match(answer?.note ?? "", /limit of 120 s/);
+});
+it("stops a crawl at its time limit between two questions", async (t) => {
+	const { answer, stops } = await timed(t, () => read("a"), { pace: 7000 });
+	assert.deepEqual(stops, [120_000]);
+	assert.equal(answer?.pages.length, 1);
+	assert.match(answer?.note ?? "", /limit of 120 s/);
+});
+it("says that no page was read when the time limit cuts the answer off", async (t) => {
+	const { error, stops } = await timed(t, () => ({ ...read(), after: 25_000 }));
+	assert.deepEqual(stops, [120_000]);
+	assert.match(error, /read no page within 120 s/);
+});
+it("tells a cancel during a slow answer from the time limit", async (t) => {
+	const { error, stops } = await timed(t, (nth) => (nth === 1 ? read("a") : { ...read("a"), after: 25_000 }), {
+		cancelAt: 119_000,
+	});
+	assert.deepEqual(stops, [119_000]);
+	assert.equal(error, "WebError: Cancelled.");
 });
 
 it("follows a crawl past states it doesn't know and two lost answers, and says when pages are missing", async (t) => {

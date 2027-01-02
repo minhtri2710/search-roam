@@ -17,6 +17,8 @@ export type Reply =
 			data?: string | Buffer;
 			error?: Error;
 			breaks?: boolean;
+			/** Milliseconds until the answer comes. */
+			after?: number;
 	  };
 export type Asked = https.RequestOptions & { url: string; body?: string };
 
@@ -49,12 +51,15 @@ export function offline(t: TestContext, replies: Reply[] | ((asked: Asked) => Re
 					yield Buffer.from(data as string);
 					if (more.breaks) throw Object.assign(new Error("aborted 10.9.8.7"), { code: "ECONNRESET" });
 				}
-				receive(
-					Object.assign(Readable.from(stream()), {
-						statusCode: location ? 302 : status,
-						headers: { location, "set-cookie": "x=1", "content-type": type, ...more.headers },
-					}),
-				);
+				const answer = () =>
+					receive(
+						Object.assign(Readable.from(stream()), {
+							statusCode: location ? 302 : status,
+							headers: { location, "set-cookie": "x=1", "content-type": type, ...more.headers },
+						}),
+					);
+				if (more.after) setTimeout(answer, more.after);
+				else answer();
 			},
 		};
 	}

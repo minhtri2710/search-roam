@@ -141,7 +141,9 @@ export async function crawl(
 			"Firecrawl answered, but without the crawl's id, so it can't be followed or stopped here.",
 		);
 	const at = `${FIRECRAWL}/crawl/${id}`;
-	const end = Date.now() + CRAWL_SECONDS * 1000;
+	const end = AbortSignal.timeout(CRAWL_SECONDS * 1000);
+	/** Cuts a pause or a question off at the time limit or a cancel; the DELETE goes without it. */
+	const until = signal ? AbortSignal.any([signal, end]) : end;
 	let now: { status?: unknown; data?: unknown; creditsUsed?: unknown; next?: unknown } = {};
 	/** The last pages an answer held, and the credits it named: they are paid for, whatever comes after. */
 	let data: Read[] = [];
@@ -149,16 +151,17 @@ export async function crawl(
 	let over = false;
 	let lost = 0;
 	try {
-		while (!over && Date.now() < end) {
-			await sleep(pace, undefined, { signal }).catch(() => {
-				throw new WebError("Cancelled.");
-			});
-			const ask = { signal, headers, seconds: 30, megabytes: 12 };
+		while (!over && !end.aborted) {
+			await sleep(pace, undefined, { signal: until }).catch(() => {});
+			if (signal?.aborted) throw new WebError("Cancelled.");
+			if (end.aborted) break;
+			const ask = { signal: until, headers, seconds: 30, megabytes: 12 };
 			try {
 				now = json("Firecrawl", (await askService("Firecrawl", at, ask)).text);
 			} catch (error) {
 				// The crawl goes on at Firecrawl, and what it read is paid for: one answer lost is no end.
 				if (signal?.aborted) throw error;
+				if (end.aborted) break;
 				if (++lost < LOST_MAX) continue;
 				if (!data.length) throw error;
 				break;
