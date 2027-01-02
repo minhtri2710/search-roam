@@ -1,25 +1,30 @@
 import { pluginFile } from "@earendil-works/chord/plugins";
-import { agentTool, arr, bool, defineFacet, int, obj, opt, type Static, str } from "@earendil-works/pi-roam/v1";
+import {
+	agentKind,
+	agentTool,
+	arr,
+	bool,
+	defineFacet,
+	forbidden,
+	int,
+	obj,
+	opt,
+	type Static,
+	str,
+	until,
+} from "@earendil-works/pi-roam/v1";
 import { chord } from "@earendil-works/pi-roam/v1/worker";
 import {
+	againAll,
 	againWhen,
+	type CodeModeTool,
 	defineTool,
 	type HeldThing,
-	switchedTools,
+	managedPart,
 	switchesTools,
 	thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
-import {
-	LOOKUP_SWITCHES,
-	LookupKind,
-	type Paid,
-	PaidCalls,
-	PaidKind,
-	type Query,
-	type Scraped,
-	SEARCH_SWITCHES,
-	SearchToolsKind,
-} from "./contract.ts";
+import { OldPaidKind, type Paid, PaidCalls, type Query, type Scraped, SearchKind, TOOLS } from "./contract.ts";
 import { keeper } from "./kept.ts";
 import { WebError } from "./network.ts";
 import { searchWeb } from "./search.ts";
@@ -46,19 +51,16 @@ const SearchArgs = obj({
 });
 
 export default defineFacet((_host, self) => {
-	// The nearest paid switches held, kept by their part below. Everything that costs money asks `isOn` at the call.
-	let paid: HeldThing<typeof PaidKind> | undefined;
-	const onOf = (held: typeof paid): readonly Paid[] => {
-		if (held === undefined || held.ref.state.value.kind !== "live" || !held.ref.granted.has("use")) return [];
-		return held.ref.on?.value ?? [];
-	};
-	const isOn = (service: Paid) => onOf(paid).includes(service);
+	// The nearest switches held, kept by the part below. Each tool, and everything that costs money, asks them at the call.
+	let held: HeldThing<typeof SearchKind> | undefined;
+	const given = () => (held?.ref.state.value.kind === "live" && held.ref.granted.has("use") ? held.ref : undefined);
+	const isOn = (service: Paid) => given()?.paid?.value.includes(service) === true;
 	const need = (service: "scrape" | "crawl") => {
 		if (!isOn(service))
-			throw new WebError(`Firecrawl ${service} is off here: a person turns it on in Paid web search.`);
+			throw new WebError(`Firecrawl ${service} is off here: a person turns it on in the Web search settings.`);
 	};
 	const pages = keeper();
-	const given = ({ pages: read, credits, note }: Scraped) => ({
+	const handOn = ({ pages: read, credits, note }: Scraped) => ({
 		...{ service: "Firecrawl, billed to the saved key", credits, ...(note && { note }) },
 		pages: read.map(({ url, title, status, text }) => ({
 			...{ id: pages.keep({ url, title, text }), url, title, status },
@@ -66,9 +68,9 @@ export default defineFacet((_host, self) => {
 		})),
 	});
 
-	switchedTools(self, SearchToolsKind, [
+	const free: readonly CodeModeTool[] = [
 		defineTool({
-			name: agentTool(SearchToolsKind.name, "search"),
+			name: agentTool(SearchKind.name, "search"),
 			description: `Search the web (Exa): titles, URLs, excerpts; default 5. sites and notSites: host names; after and before: days as 2026-01-31. deep: slower research, only with an Exa key turned on. ${warning}`,
 			parameters: SearchArgs,
 			structuredOutputSchema,
@@ -80,24 +82,15 @@ export default defineFacet((_host, self) => {
 			},
 		}),
 		defineTool({
-			name: agentTool(SearchToolsKind.name, "read"),
+			name: agentTool(SearchKind.name, "read"),
 			description: `Read a public page, PDF or GitHub repository, folder, file or commit by URL. Pass nextOffset as offset to continue until null. ${warning}`,
 			parameters: obj({ url: str(), offset }),
 			structuredOutputSchema,
 			replay: "safe",
 			execute: (args, _api, ctx) => answer(readPage(args, pluginFile("pdf-child.mjs"), ctx.abortSignal)),
 		}),
-	]);
-	switchesTools(self, SearchToolsKind, {
-		description: "Search and read the public web.",
-		instructions: warning,
-		names: SEARCH_SWITCHES,
-		seed: "Web search",
-	});
-
-	switchedTools(self, LookupKind, [
 		defineTool({
-			name: agentTool(LookupKind.name, "code"),
+			name: agentTool(SearchKind.name, "code"),
 			description: `Find code examples and API usage across public repositories and docs (Exa), with long excerpts. For one known library use docs, for one repository use repo. ${warning}`,
 			parameters: obj({ query: str(), limit }),
 			structuredOutputSchema,
@@ -111,7 +104,7 @@ export default defineFacet((_host, self) => {
 				),
 		}),
 		defineTool({
-			name: agentTool(LookupKind.name, "docs"),
+			name: agentTool(SearchKind.name, "docs"),
 			description: `Current documentation of one library on a topic (Context7). library: a name, or an id from others when the match is wrong. ${warning}`,
 			parameters: obj({ library: str(), topic: str() }),
 			structuredOutputSchema,
@@ -119,24 +112,32 @@ export default defineFacet((_host, self) => {
 			execute: (args, _api, ctx) => answer(readDocs(args, ctx.abortSignal)),
 		}),
 		defineTool({
-			name: agentTool(LookupKind.name, "repo"),
+			name: agentTool(SearchKind.name, "repo"),
 			description: `Ask how a public GitHub repository works (DeepWiki, written by AI: check what matters). repo: owner/name. ${warning}`,
 			parameters: obj({ repo: str(), question: str() }),
 			structuredOutputSchema,
 			replay: "safe",
 			execute: (args, _api, ctx) => answer(askRepo(args, ctx.abortSignal)),
 		}),
-	]);
-	switchesTools(self, LookupKind, {
-		description: "Find code, look up library documentation and ask about GitHub repositories.",
+	];
+	switchesTools(self, SearchKind, {
+		description:
+			"Search and read the public web, find code, look up library documentation and ask about GitHub repositories.",
 		instructions: warning,
-		names: LOOKUP_SWITCHES,
-		seed: "Code and docs lookup",
+		names: TOOLS,
+		seed: "Web search",
 	});
 
+	// Named as when a kind of their own gave them, so that a rule by name still tells what costs money.
+	const namespace = {
+		name: agentKind(OldPaidKind.name),
+		description: "Read pages in a real browser and crawl sites with Firecrawl, billed to a key people entered.",
+		instructions: `These cost a person's credits: use them only where the free tools don't do. ${warning}`,
+	};
 	// None is `replay: "safe"`: run again after a restart, it would be paid twice.
 	const scrape = defineTool({
-		name: agentTool(PaidKind.name, "scrape"),
+		namespace,
+		name: agentTool(OldPaidKind.name, "scrape"),
 		description: `Costs credits: 1 a page, a PDF up to 11. Read one page in a real browser as Markdown (Firecrawl), when read fails or misses content made by scripts. Continue with stored. ${warning}`,
 		parameters: obj({ url: str() }),
 		structuredOutputSchema,
@@ -144,14 +145,15 @@ export default defineFacet((_host, self) => {
 			answer(
 				(async () => {
 					need("scrape");
-					return given(
+					return handOn(
 						told(await chord(async (ctx) => (await ctx.get(PaidCalls, {})).scrape({ url }, ctx), context)),
 					);
 				})(),
 			),
 	});
 	const crawl = defineTool({
-		name: agentTool(PaidKind.name, "crawl"),
+		namespace,
+		name: agentTool(OldPaidKind.name, "crawl"),
 		description: `Costs credits: 1 for each page read, 2 for a PDF. Read many pages of one site below a URL (Firecrawl). limit: pages, default 5; depth: links away, default 2; include and exclude: patterns of the path, as blog/.*. Takes up to 2 minutes. Continue a page with stored. ${warning}`,
 		parameters: obj({
 			...{ url: str(), limit: opt(int({ min: 1, max: 20 })), depth: opt(int({ min: 0, max: 3 })) },
@@ -163,12 +165,15 @@ export default defineFacet((_host, self) => {
 				(async () => {
 					need("crawl");
 					const call = { ...args, limit, depth };
-					return given(told(await chord(async (ctx) => (await ctx.get(PaidCalls, {})).crawl(call, ctx), context)));
+					return handOn(
+						told(await chord(async (ctx) => (await ctx.get(PaidCalls, {})).crawl(call, ctx), context)),
+					);
 				})(),
 			),
 	});
 	const stored = defineTool({
-		name: agentTool(PaidKind.name, "stored"),
+		namespace,
+		name: agentTool(OldPaidKind.name, "stored"),
 		description:
 			"Free: read on in a page that scrape or crawl read in the last hour, by its id and nextOffset. Without an id, lists them.",
 		parameters: obj({ id: opt(str()), offset }),
@@ -176,15 +181,42 @@ export default defineFacet((_host, self) => {
 		replay: "safe",
 		execute: (args) => answer((async () => pages.read(args))()),
 	});
-	thingHarness(self, PaidKind, (things) => {
-		paid = things.at(-1);
-		const on = onOf(paid);
-		const tools = [...(on.includes("scrape") ? [scrape] : []), ...(on.includes("crawl") ? [crawl] : [])];
+	thingHarness(self, SearchKind, (things) => {
+		held = things.at(-1);
+		const now = given();
+		if (held === undefined || now?.disabled === undefined || now.paid === undefined) return {};
+		const mine = held;
+		const off = now.disabled.value;
+		const name = (tool: CodeModeTool) => TOOLS.find((one) => tool.name === agentTool(SearchKind.name, one));
+		const isOff = (tool: CodeModeTool, switches: readonly string[]) => switches.includes(name(tool) ?? "");
+		const paid = [...(isOn("scrape") ? [scrape] : []), ...(isOn("crawl") ? [crawl] : [])];
 		return {
-			description: "Read pages in a real browser and crawl sites with Firecrawl, billed to a key people entered.",
-			instructions: `These cost a person's credits: use them only where the free tools don't do. ${warning}`,
-			tools: tools.length ? [...tools, stored] : [],
-			...(paid?.ref.on !== undefined && { again: againWhen([paid.ref.on], (now) => now.join(",")) }),
+			tools: [
+				...free
+					.filter((tool) => !isOff(tool, off))
+					.map(
+						(tool) =>
+							({
+								...tool,
+								execute: async (args, api, context) => {
+									// A link down for a moment says nothing about what is on.
+									await until(mine.ref.state, ({ kind }) => kind !== "loading", context).catch(() =>
+										context.abortSignal?.throwIfAborted(),
+									);
+									if (held?.thing !== mine.thing || isOff(tool, given()?.disabled?.value ?? TOOLS))
+										throw forbidden(`${tool.name} is switched off here`);
+									return tool.execute(args, api, context);
+								},
+							}) satisfies CodeModeTool,
+					),
+				...(paid.length ? [...paid, stored] : []),
+			],
+			ownNamespace: namespace.name,
+			...managedPart(off),
+			again: againAll(
+				againWhen([now.disabled], (names) => names.join(",")),
+				againWhen([now.paid], (names) => names.join(",")),
+			),
 		};
 	});
 });

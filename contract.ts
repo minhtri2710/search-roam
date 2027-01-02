@@ -3,7 +3,6 @@ import {
 	arr,
 	bool,
 	editor,
-	type IdOf,
 	int,
 	method,
 	nul,
@@ -14,54 +13,46 @@ import {
 	type Static,
 	str,
 	union,
-	viewer,
 } from "@earendil-works/pi-roam/v1";
 import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { messages } from "./messages.ts";
 import { searchPlugin } from "./plugin.ts";
 
-// The tools that need no key and cost nothing. Two kinds, so that the first one's stored switches stay as version 0.1.0
-// wrote them: a switch more would be a new version of them, which 0.1.0 refuses when a person goes back to it.
-export const SEARCH_SWITCHES = ["search", "read"] as const;
-export const SearchToolsKind = searchPlugin.thing("tools", toolSwitches(SEARCH_SWITCHES, "Web search"));
-export type SearchToolsId = IdOf<typeof SearchToolsKind>;
-export const LOOKUP_SWITCHES = ["code", "docs", "repo"] as const;
-export const LookupKind = searchPlugin.thing("lookup", toolSwitches(LOOKUP_SWITCHES, "Code and docs lookup"));
+/** The free tools, each with a switch. */
+export const TOOLS = ["search", "read", "code", "docs", "repo"] as const;
 
 /** What spends money or credits of a person's own key. Each is off until a person turns it on. */
 export const PAID = ["exa", "parallel", "brave", "scrape", "crawl"] as const;
 export const Paid = oneOf(...PAID);
 export type Paid = Static<typeof Paid>;
 
-/** The paid switches: people's alone, so that no agent turns on what costs money. The nearest one decides. */
-export const PaidKind = searchPlugin.thing("paid", {
-	version: 1,
-	make: { atLeast: editor, for: "people" },
+const switches = toolSwitches(TOOLS, "Web search");
+/** All there is to set: the free tools, which agents may switch too, and what is paid, which people alone turn on. */
+export const SearchKind = searchPlugin.thing("tools", {
+	...switches,
+	version: 2,
 	// Hiding or removing a place's own switches puts those above in effect again, which may cost money.
 	placeAtLeast: { people: editor, agents: admin },
-	override: true,
-	input: obj({ on: arr(Paid) }),
-	state: { on: arr(Paid) },
-	methods: { turn: method(obj({ service: Paid, on: bool() })) },
+	state: { ...switches.state, paid: arr(Paid) },
+	methods: { ...switches.methods, turn: method(obj({ service: Paid, on: bool() })) },
 	ticks: {
-		read: { label: messages.message("tickRead"), gives: ["on"], atLeast: viewer },
-		use: { label: messages.message("tickUse"), for: "agents", gives: ["read"], atLeast: viewer },
-		edit: { label: messages.message("tickEdit"), for: "people", gives: ["read", "turn"], atLeast: editor },
+		...switches.ticks,
+		read: { ...switches.ticks.read, gives: ["disabled", "paid"] },
+		pay: { label: messages.message("tickPay"), for: "people", gives: ["read", "turn"], atLeast: editor },
 	},
-	seed: { name: "Paid web search", input: { on: [] } },
 });
 
 export const SERVICES = ["exa", "parallel", "brave", "firecrawl"] as const;
 export const Service = oneOf(...SERVICES);
 export type Service = Static<typeof Service>;
 
-/** One in Pi: where the keys are entered, and the thing that Pi's Secrets keep them for. */
-export const KeysKind = searchPlugin.thing("keys", {
-	version: 1,
-	input: obj({}),
-	ticks: { view: { label: messages.message("tickRead"), atLeast: admin, for: "people", gives: [] } },
-	seed: { name: "Web search keys", input: {} },
-});
+// Kinds without a tick: nobody sees their things. Pi keeps the things of a kind that is gone, listed in Settings, and
+// lets nobody remove a seeded one, so the two that SearchKind took the place of stay declared.
+const unseen = { version: 2, input: obj({}), ticks: {} } as const;
+export const OldLookupKind = searchPlugin.thing("lookup", unseen);
+export const OldPaidKind = searchPlugin.thing("paid", unseen);
+/** One in Pi: the thing that Pi's Secrets keep the keys for. */
+export const KeysKind = searchPlugin.thing("keys", { ...unseen, seed: { name: "Web search keys", input: {} } });
 
 /** For Pi's owners alone. A key goes in and never comes out. */
 export const KeyDesk = searchPlugin.remote("key-desk", {

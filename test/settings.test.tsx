@@ -1,33 +1,26 @@
-// The paid switches and the keys in a page of a real browser, on a real server.
+// What the one page of Web search has, in a real browser on a real server.
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { IdOf, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
-import { useThing } from "@earendil-works/pi-roam/v1/web";
-import { KeysKind, PaidKind } from "../contract.ts";
-import { KeysSettings, PaidSettings } from "../settings.tsx";
-import { vaultReady } from "./vault.node.ts";
+import { type ThingSettingsProps, useThing } from "@earendil-works/pi-roam/v1/web";
+import { SearchKind } from "../contract.ts";
+import { MoreSettings } from "../settings.tsx";
+import { adminOfPi, searchReady } from "./vault.node.ts";
 
 const PROPS = { kept: null, readOnly: false, route: { value: undefined, inner: [], go: () => {}, replace: () => {} } };
 const KEY = "test-key-0123456789";
 
-function Paid({ thing, workspace }: { thing: IdOf<typeof PaidKind>; workspace: WorkspaceId }) {
-	const hold = useThing(PaidKind, workspace, thing, ["on"]);
-	return hold.kind === "ready" ? (
-		<PaidSettings {...PROPS} held={hold.held} thing={thing} workspace={workspace} />
-	) : null;
-}
-function Keys({ thing, workspace }: { thing: IdOf<typeof KeysKind>; workspace: WorkspaceId }) {
-	const hold = useThing(KeysKind, workspace, thing, []);
-	return hold.kind === "ready" ? (
-		<KeysSettings {...PROPS} held={hold.held} thing={thing} workspace={workspace} />
-	) : null;
+function More({ thing, workspace }: { thing: IdOf<typeof SearchKind>; workspace: WorkspaceId }) {
+	const hold = useThing(SearchKind, workspace, thing, []);
+	const props = { ...PROPS, held: hold.kind === "ready" && hold.held, thing, workspace };
+	return hold.kind === "ready" ? <MoreSettings {...(props as unknown as ThingSettingsProps)} /> : null;
 }
 
 it("starts with everything paid off, says what it costs and turns on one alone", async () => {
 	const page = await componentPage({ as: "editor" });
-	const thing = await page.make(PaidKind, { input: { on: [] } });
-	page.render(<Paid thing={thing} workspace={page.team} />);
+	const thing = await page.make(SearchKind, { input: { disabled: [] } });
+	page.render(<More thing={thing} workspace={page.team} />);
 	const brave = await page.screen.findByRole("switch", { name: /Brave/ });
 	await page.loaded();
 	const states = () => page.screen.getAllByRole("switch").map((one: HTMLElement) => one.getAttribute("aria-checked"));
@@ -37,10 +30,20 @@ it("starts with everything paid off, says what it costs and turns on one alone",
 	await page.screen.findByRole("switch", { name: /Brave/, checked: true });
 	assert.deepEqual(states(), ["false", "false", "true", "false", "false"]);
 });
+it("shows who is no owner of this Pi nothing of the keys", async () => {
+	const page = await componentPage({ as: "editor" });
+	const thing = (await searchReady()) as IdOf<typeof SearchKind>;
+	await adminOfPi(page.person);
+	page.render(<More thing={thing} workspace={page.pi} />);
+	await page.screen.findByText("Paid services");
+	await page.loaded();
+	assert.equal(page.screen.queryByText("Keys"), null);
+	assert.equal(page.screen.queryByText("Enter key"), null);
+});
 it("takes an owner's key and never shows it again", async () => {
 	const page = await componentPage({ as: "owner" });
-	const thing = (await vaultReady()) as IdOf<typeof KeysKind>;
-	page.render(<Keys thing={thing} workspace={page.pi} />);
+	const thing = (await searchReady()) as IdOf<typeof SearchKind>;
+	page.render(<More thing={thing} workspace={page.pi} />);
 	await page.screen.findAllByText("No key");
 	await page.loaded();
 	await page.user.click(page.screen.getAllByText("Enter key")[2]);

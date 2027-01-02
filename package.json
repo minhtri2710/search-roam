@@ -1,6 +1,6 @@
 {
 	"name": "search-roam",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"description": "Search the web and code, read pages, PDFs and library docs, and crawl sites with your own keys.",
 	"keywords": [
 		"pi-roam-plugin"

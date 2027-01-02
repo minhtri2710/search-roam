@@ -22,7 +22,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { admitOwner, callerKey, OneThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
-import { KeyDesk, KeysKind, type Paid, PaidCalls, PaidKind, SERVICES, Service } from "./contract.ts";
+import { KeyDesk, KeysKind, type Paid, PaidCalls, SERVICES, SearchKind, Service } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { WebError } from "./network.ts";
 import { crawl, KEY_NAMES, scrape, searchPaid } from "./paid.ts";
@@ -65,7 +65,7 @@ async function withKey<A>(service: Service, root: Call, act: (key: string) => Pr
 		const row = (await allKeys(root)).find((one) => one.service === service);
 		if (row === undefined)
 			throw new ServiceError(
-				`No ${KEY_NAMES[service]} key is saved. An owner of this Pi enters it in Settings > Things > Web search keys.`,
+				`No ${KEY_NAMES[service]} key is saved. An owner of this Pi enters it in Settings > Things > Web search.`,
 			);
 		const binding = { thing: await keysThing(root), token: row.token };
 		const key = await withSecret(
@@ -172,7 +172,10 @@ export function serveKeys(host: FacetHost<PiRoamPrincipal>): void {
 			) =>
 				runtime.value.host.root(async (root) => {
 					if (!(await turnedOn(principal, root)).includes(paid))
-						return { problem: `${paid} is off here: a person turns it on in Paid web search.`, broken: false };
+						return {
+							problem: `${paid} is off here: a person turns it on in the Web search settings.`,
+							broken: false,
+						};
 					return withKey(service, root, (key) => act(key, root.abortSignal));
 				}, ctx);
 			return {
@@ -189,16 +192,16 @@ export function serveKeys(host: FacetHost<PiRoamPrincipal>): void {
 	);
 }
 
-/** What is turned on for the agents of the session `principal` works for: the nearest paid switches decide. */
+/** What is turned on for the agents of the session `principal` works for: the nearest switches decide. */
 async function turnedOn(principal: PiRoamPrincipal, root: Call): Promise<readonly Paid[]> {
 	if (principal.kind !== "worker") return [];
 	const workspace = principal.session as unknown as WorkspaceId;
-	const { list } = await root.get(ThingsList, { workspace, kind: PaidKind.name, from: "" });
+	const { list } = await root.get(ThingsList, { workspace, kind: SearchKind.name, from: "" });
 	const row = (await until(list, () => true, root)).rows.findLast(({ hidden }) => !hidden);
-	const thing = row && idOf(PaidKind, row);
+	const thing = row && idOf(SearchKind, row);
 	if (!thing) return [];
 	const asked = { workspace, thing, callerKey: callerKey(principal) };
 	const answer = await (await root.get(Things, {})).answerOf(asked, root);
 	if (!answer?.ticks.includes("use")) return [];
-	return withTicks(await root.get(PaidKind.contract, { workspace, thing }), "read")?.on.value ?? [];
+	return withTicks(await root.get(SearchKind.contract, { workspace, thing }), "read")?.paid.value ?? [];
 }
